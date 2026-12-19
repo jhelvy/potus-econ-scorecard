@@ -17,6 +17,14 @@ library(jsonlite)
 
 OUT_DIR <- "data"
 
+# FRED needs an API key. Locally it comes from .env (gitignored); in CI the
+# workflow sets FRED_API_KEY from a repo secret, and there is no .env to load.
+if (file.exists(".env")) dotenv::load_dot_env(".env")
+FRED_API_KEY <- Sys.getenv("FRED_API_KEY")
+if (!nzchar(FRED_API_KEY) || FRED_API_KEY == "your_fred_api_key_here") {
+  stop("FRED_API_KEY is not set: put it in .env locally, or in the repo secret for CI")
+}
+
 #-------------------------------------------
 # Indicator registry
 #-------------------------------------------
@@ -90,22 +98,31 @@ earliest_date <- min(presidents_data$election_date) - days(30)
 # Fetchers
 #-------------------------------------------
 
-# FRED's keyless CSV endpoint. quantmod::getSymbols.FRED still points at
-# /series/<id>/downloaddata/<id>.csv, which now returns a 301 and fails
-# intermittently over HTTP/2; this endpoint returns 200 for every series we use.
+# FRED's official keyed API. The keyless endpoints (/graph/fredgraph.csv and
+# the /series/<id>/downloaddata/<id>.csv that quantmod uses) now sit behind a
+# bot filter that answers scripted requests with 403 Access Denied.
 fetch_fred_series <- function(symbol) {
-  url <- paste0("https://fred.stlouisfed.org/graph/fredgraph.csv?id=", symbol)
-  raw <- read.csv(url, stringsAsFactors = FALSE, na.strings = c(".", "", "NA"))
-
-  # The date column has been renamed over the years; take whichever is present.
-  date_col <- intersect(c("observation_date", "DATE"), names(raw))
-  if (length(date_col) == 0) {
-    stop("no recognisable date column in ", url, " (got: ", paste(names(raw), collapse = ", "), ")")
+  url <- paste0(
+    "https://api.stlouisfed.org/fred/series/observations",
+    "?series_id=", symbol,
+    "&api_key=", FRED_API_KEY,
+    "&file_type=json"
+  )
+  # Go through tryCatch so a failure never prints the URL, which holds the key.
+  raw <- tryCatch(
+    jsonlite::fromJSON(url),
+    error = function(e) stop("FRED API request failed for ", symbol, call. = FALSE)
+  )
+  obs <- raw$observations
+  if (is.null(obs) || nrow(obs) == 0) {
+    stop("FRED API returned no observations for ", symbol, call. = FALSE)
   }
 
+  # Missing values come back as "."; as.numeric turns them into NA, which the
+  # main loop drops.
   tibble::tibble(
-    date = as.Date(raw[[date_col[1]]]),
-    value = suppressWarnings(as.numeric(raw[[symbol]]))
+    date = as.Date(obs$date),
+    value = suppressWarnings(as.numeric(obs$value))
   )
 }
 

@@ -44,6 +44,8 @@ jobs:
       - name: Run data update script
         run: |
           Rscript get_data.R
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
 
       - name: Configure Git
         run: |

@@ -9,3 +9,6 @@ _site
 
 # rmarkdown::render("README.Rmd") leaves this behind
 README.html
+
+# Local secrets (FRED_API_KEY); CI reads the key from a repo secret instead
+.env
